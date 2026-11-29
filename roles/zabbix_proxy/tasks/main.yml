@@ -15,6 +15,20 @@
   tags:
     - always
 
+- name: Validate PostgreSQL runtime database endpoints
+  when: zabbix_proxy_dbhosts is defined
+  ansible.builtin.assert:
+    that:
+      - zabbix_proxy_database == 'pgsql'
+      - zabbix_proxy_version is version('8.0', '>=')
+      - zabbix_proxy_dbhosts is string
+      - zabbix_proxy_dbhosts | length > 0
+    fail_msg: >-
+      zabbix_proxy_dbhosts requires PostgreSQL and Zabbix 8.0 or newer,
+      and must be a non-empty comma-separated string of database endpoints.
+  tags:
+    - always
+
 - name: Check that version is supported
   when: zabbix_proxy_version_check | bool
   ansible.builtin.assert:

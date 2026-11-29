@@ -120,6 +120,7 @@ The following is an overview of all available configuration default for this rol
 * `zabbix_proxy_dbpassword`: Default: zabbix_proxy. The database user password which is used by the Zabbix Proxy. Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_dbpassword_hash_method`: Default: `md5`. Allow switching postgresql user password creation to `scram-sha-256`, when anything other than `md5` is used then ansible won't hash the password with `md5`.
 * `zabbix_proxy_dbhost`: Default: localhost. The hostname on which the database is running. Will be ignored when `sqlite3` is used as database.
+* `zabbix_proxy_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_proxy_dbhost` is used. Endpoints without a port use `zabbix_proxy_dbport`. This does not change database provisioning: keep `zabbix_proxy_dbhost` and `zabbix_proxy_dbport` pointing to a writable endpoint for database creation and schema loading; the role does not select a writable provisioning endpoint automatically.
 * `zabbix_proxy_dbport`: The database port which is used by the Zabbix Proxy. Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_real_dbhost`: The hostname of the dbhost that is running behind a loadbalancer/VIP (loadbalancers doesn't accept ssh connections) Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_dbname`: Default: zabbix_proxy. The database name which is used by the Zabbix Proxy.
@@ -314,7 +315,7 @@ The following table lists all variables that are exposed to modify the configura
 | CacheSize | zabbix_proxy_cachesize | 32M | |
 | ConfigFrequency | zabbix_proxy_configfrequency | 3600 | Being deprecated. In conflict with ProxyConfigFrequency. |
 | DataSenderFrequency | zabbix_proxy_datasenderfrequency | 1 | |
-| DBHost | zabbix_proxy_dbhost | localhost| |
+| DBHost | zabbix_proxy_dbhost | localhost| Overridden by optional `zabbix_proxy_dbhosts` for PostgreSQL on Zabbix 8.0 or newer. |
 | DBName | zabbix_proxy_dbname | zabbix_proxy| |
 | DBPassword | zabbix_proxy_dbpassword | zabbix_proxy| |
 | DBPort | zabbix_proxy_dbport | Varies by database | |

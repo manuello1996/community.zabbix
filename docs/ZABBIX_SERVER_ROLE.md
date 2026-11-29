@@ -136,6 +136,7 @@ The following is an overview of all available configuration default for this rol
 * `zabbix_server_dbpassword`: The database user password which is used by the Zabbix Server.
 * `zabbix_server_dbpassword_hash_method`: Default: `md5`. Allow switching postgresql user password creation to `scram-sha-256`, when anything other than `md5` is used then ansible won't hash the password with `md5`.
 * `zabbix_server_dbhost`: The hostname on which the database is running.
+* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. This does not change database provisioning: keep `zabbix_server_dbhost` and `zabbix_server_dbport` pointing to a writable endpoint for database creation and schema loading; the role does not select a writable provisioning endpoint automatically.
 * `zabbix_server_dbport`: The database port which is used by the Zabbix Server.
 * `zabbix_server_dbname`: The database name which is used by the Zabbix Server.
 * `zabbix_server_real_dbhost`: The hostname of the dbhost that is running behind a loadbalancer/VIP (loadbalancers doesn't accept ssh connections)
@@ -305,7 +306,7 @@ The following table lists all variables that are exposed to modify the configura
 |AllowUnsupportedDBVersions | zabbix_server_allowunsupporteddbversions | `False` | `True`/`False` |
 |CacheSize | zabbix_server_cachesize | 32M |  |
 |CacheUpdateFrequency | zabbix_server_cacheupdatefrequency | varies by version |  |
-|DBHost | zabbix_server_dbhost | localhost |  |
+|DBHost | zabbix_server_dbhost | localhost | Overridden by optional `zabbix_server_dbhosts` for PostgreSQL on Zabbix 8.0 or newer. |
 |DBName | zabbix_server_dbname | zabbix-server |  |
 |DBPassword | zabbix_server_dbpassword | zabbix-server |  |
 |DBPort | zabbix_server_dbport | varies by database |  |

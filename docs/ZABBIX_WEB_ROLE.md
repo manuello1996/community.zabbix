@@ -208,6 +208,7 @@ Selinux changes will be installed based on the status of selinux running on the 
 * `zabbix_server_hostname`: The hostname on which the zabbix-server is running. Default set to: {{ inventory_hostname }}
 * `zabbix_server_listenport`: On which port the Zabbix Server is available. Default: 10051
 * `zabbix_server_dbhost`: The hostname on which the database is running.
+* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. Shared with the server role so both use the same runtime endpoints. The web role does not provision the database; server-role provisioning continues to use `zabbix_server_dbhost` and `zabbix_server_dbport`.
 * `zabbix_server_dbname`: The database name which is used by the Zabbix Server.
 * `zabbix_server_dbuser`: The database username which is used by the Zabbix Server.
 * `zabbix_server_dbpassword`: The database user password which is used by the Zabbix Server.
