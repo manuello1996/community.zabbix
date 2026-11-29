@@ -136,7 +136,7 @@ The following is an overview of all available configuration default for this rol
 * `zabbix_server_dbpassword`: The database user password which is used by the Zabbix Server.
 * `zabbix_server_dbpassword_hash_method`: Default: `md5`. Allow switching postgresql user password creation to `scram-sha-256`, when anything other than `md5` is used then ansible won't hash the password with `md5`.
 * `zabbix_server_dbhost`: The hostname on which the database is running.
-* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. This does not change database provisioning: keep `zabbix_server_dbhost` and `zabbix_server_dbport` pointing to a writable endpoint for database creation and schema loading; the role does not select a writable provisioning endpoint automatically.
+* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. When database management is enabled, the role probes these endpoints in order and uses the first writable endpoint for provisioning. See the multiple-endpoint setup below.
 * `zabbix_server_dbport`: The database port which is used by the Zabbix Server.
 * `zabbix_server_dbname`: The database name which is used by the Zabbix Server.
 * `zabbix_server_real_dbhost`: The hostname of the dbhost that is running behind a loadbalancer/VIP (loadbalancers doesn't accept ssh connections)
@@ -291,6 +291,45 @@ Please generate a value for the `zabbix_server_dbpassword` property (Maybe use `
 The `zabbix_server_privileged_host` can be set to the hostname/ip of the host running Zabbix Server for security related purposes. Also make sure that `zabbix_server_mysql_login_password` is set to the correct password for the user provided with `zabbix_server_mysql_login_host` to create a database and user in the `PgSQL` instance.
 
 3. Execute the role by running the Ansible playbook that calls this role. At the end of this run, the Zabbix Server with `PgSQL` on a different host will be running.
+
+#### Multiple PostgreSQL endpoints
+
+From Zabbix 8.0, configure runtime failover and provisioning discovery with:
+
+```yaml
+zabbix_server_database: pgsql
+zabbix_server_dbhosts: "db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432"
+zabbix_server_dbhost_run_install: false
+zabbix_server_pgsql_login_user: postgres
+zabbix_server_pgsql_login_password: "{{ vault_postgresql_admin_password }}"
+```
+
+On each run that manages the database, the role probes endpoints from the Zabbix
+host, then selects the first accessible endpoint in list order where
+`transaction_read_only` is `off`.
+That host and port are used for database creation and schema loading, including
+TimescaleDB configuration. Discovery fails clearly if no writable endpoint is accessible.
+When no database operations are enabled, no discovery is performed.
+
+With `zabbix_server_database_creation: true`, discovery connects to the `postgres`
+maintenance database using `zabbix_server_pgsql_login_user` (default `postgres`) and
+optional `zabbix_server_pgsql_login_password`. These credentials must work over TCP
+from the Zabbix host before the application database or user exists. With creation
+disabled, it uses `zabbix_server_dbuser`, `zabbix_server_dbpassword` and `zabbix_server_dbname`.
+Discovery uses the same PostgreSQL module connection defaults as the existing
+provisioning tasks.
+
+The existing `zabbix_server_dbhost_run_install` behavior is preserved: when true,
+database creation is delegated over SSH to the selected writer (with `localhost`
+resolved to the inventory host); when false, it executes from the Zabbix host.
+The delegated host must have the PostgreSQL dependencies required by the existing
+database creation tasks. SQL connections use the discovered endpoint;
+`zabbix_server_pgsql_login_host` and Unix socket overrides do not override discovery.
+
+Discovery is repeated each time the role runs. If failover happens during database
+operations, the operation can fail; the role does not automatically retry schema
+imports against another endpoint. When `zabbix_server_dbhosts` is omitted, the existing
+single-host connection and delegation behavior is preserved.
 
 ## Configuration Variables
 

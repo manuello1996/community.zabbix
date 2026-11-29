@@ -13,13 +13,59 @@
     - database
     - dependencies
 
+- name: Discover writable PostgreSQL endpoint
+  when:
+    - zabbix_server_dbhosts is defined
+    - zabbix_server_database_creation | bool or zabbix_server_database_sqlload | bool or zabbix_server_database_timescaledb | bool
+  tags:
+    - database
+  vars:
+    _zabbix_server_pgsql_writers: >-
+      {{ _zabbix_server_pgsql_probes.results
+          | selectattr('query_result', 'defined')
+          | selectattr('query_result.0.transaction_read_only', 'equalto', 'off')
+          | list }}
+  block:
+    - name: Check PostgreSQL endpoints for a writable connection
+      vars:
+        _zabbix_server_pgsql_host: "{{ item.split(']')[0][1:] if item.startswith('[') else item.split(':')[0] }}"
+        _zabbix_server_pgsql_port: "{{ item.rsplit(':', 1)[1] if ']:' in item or (not item.startswith('[') and ':' in item) else zabbix_server_dbport }}"
+      community.postgresql.postgresql_query:
+        login_host: "{{ _zabbix_server_pgsql_host }}"
+        login_port: "{{ _zabbix_server_pgsql_port }}"
+        login_user: "{{ zabbix_server_pgsql_login_user | default(omit) if zabbix_server_database_creation | bool else zabbix_server_dbuser }}"
+        login_password: "{{ zabbix_server_pgsql_login_password | default(omit) if zabbix_server_database_creation | bool else zabbix_server_dbpassword }}"
+        login_db: "{{ 'postgres' if zabbix_server_database_creation | bool else zabbix_server_dbname }}"
+        query: SHOW transaction_read_only
+      loop: "{{ zabbix_server_dbhosts.split(',') | map('trim') | list }}"
+      register: _zabbix_server_pgsql_probes
+      changed_when: false
+      failed_when: false
+
+    - name: Check that a writable PostgreSQL endpoint is available
+      ansible.builtin.assert:
+        that:
+          - _zabbix_server_pgsql_writers | length > 0
+        fail_msg: No writable PostgreSQL endpoint found. Check endpoint availability and database credentials.
+
+    - name: Use the first writable PostgreSQL endpoint
+      vars:
+        _zabbix_server_pgsql_candidate: "{{ (_zabbix_server_pgsql_writers | first).item }}"
+      ansible.builtin.set_fact:
+        _zabbix_server_pgsql_endpoint:
+          host: "{{ _zabbix_server_pgsql_candidate.split(']')[0][1:] if _zabbix_server_pgsql_candidate.startswith('[') else _zabbix_server_pgsql_candidate.split(':')[0] }}"
+          port: "{{ _zabbix_server_pgsql_candidate.rsplit(':', 1)[1] if ']:' in _zabbix_server_pgsql_candidate or (not _zabbix_server_pgsql_candidate.startswith('[') and ':' in _zabbix_server_pgsql_candidate) else zabbix_server_dbport }}"
+
 - name: "PostgreSQL Database prep"
   when: zabbix_server_database_creation | bool
   become: "{{ zabbix_server_dbhost_run_install }}"
   become_user: postgres
   delegate_to: "{{ zabbix_server_dbhost_run_install | ternary(delegated_dbhost, inventory_hostname) }}"
   vars:
-    delegated_dbhost: "{{ (zabbix_server_dbhost == 'localhost') | ternary(inventory_hostname, zabbix_server_dbhost) }}"
+    delegated_dbhost: >-
+      {{ (inventory_hostname if _zabbix_server_pgsql_endpoint.host == 'localhost' else _zabbix_server_pgsql_endpoint.host)
+          if zabbix_server_dbhosts is defined else
+          ((zabbix_server_dbhost == 'localhost') | ternary(inventory_hostname, zabbix_server_dbhost)) }}
   tags:
     - database
   block:
@@ -27,9 +73,9 @@
       community.postgresql.postgresql_user:
         login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_server_dbport }}"
-        login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_server_dbuser }}"
         password: "{{ ('md5' + (zabbix_server_dbpassword + zabbix_server_dbuser)|hash('md5')) if zabbix_server_dbpassword_hash_method == 'md5' else zabbix_server_dbpassword }}"
 
@@ -37,9 +83,9 @@
       community.postgresql.postgresql_db:
         login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_server_dbport }}"
-        login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_server_dbname }}"
         owner: "{{ zabbix_server_dbuser }}"
 
@@ -48,9 +94,9 @@
       community.postgresql.postgresql_schema:
         login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_server_dbport }}"
-        login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
         login_db: "{{ zabbix_server_dbname }}"
         name: "{{ zabbix_server_dbschema }}"
         owner: "{{ zabbix_server_dbuser }}"
@@ -59,9 +105,9 @@
       community.postgresql.postgresql_privs:
         login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_server_dbport }}"
-        login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
         login_db: "{{ zabbix_server_dbname }}"
         type: schema
         objs: "{{ zabbix_server_dbschema }}"
@@ -73,9 +119,9 @@
       community.postgresql.postgresql_user:
         login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_server_dbport }}"
-        login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_server_dbuser }}"
         configuration:
           search_path: "{{ zabbix_server_dbschema }}"
@@ -89,9 +135,9 @@
           community.postgresql.postgresql_query:
             login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
             login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-            login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-            login_port: "{{ zabbix_server_dbport }}"
-            login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+            login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+            login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+            login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
             login_db: "{{ zabbix_server_dbname }}"
             query: |
               SELECT n.nspname AS schema_name
@@ -123,9 +169,9 @@
           community.postgresql.postgresql_query:
             login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
             login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-            login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-            login_port: "{{ zabbix_server_dbport }}"
-            login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+            login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+            login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+            login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
             login_db: "{{ zabbix_server_dbname }}"
             query: "DROP EXTENSION IF EXISTS timescaledb CASCADE"
 
@@ -134,9 +180,9 @@
           community.postgresql.postgresql_ext:
             login_user: "{{ zabbix_server_pgsql_login_user | default(omit) }}"
             login_password: "{{ zabbix_server_pgsql_login_password | default(omit) }}"
-            login_host: "{{ zabbix_server_pgsql_login_host | default(omit) }}"
-            login_port: "{{ zabbix_server_dbport }}"
-            login_unix_socket: "{{ zabbix_server_pgsql_login_unix_socket | default(omit) }}"
+            login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_host | default(omit) }}"
+            login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
+            login_unix_socket: "{{ omit if zabbix_server_dbhosts is defined else zabbix_server_pgsql_login_unix_socket | default(omit) }}"
             login_db: "{{ zabbix_server_dbname }}"
             name: "timescaledb"
             cascade: true
@@ -151,8 +197,8 @@
       community.postgresql.postgresql_query:
         login_user: "{{ zabbix_server_dbuser }}"
         login_password: "{{ zabbix_server_dbpassword }}"
-        login_host: "{{ zabbix_server_dbhost }}"
-        login_port: "{{ zabbix_server_dbport }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_dbhost }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
         login_db: "{{ zabbix_server_dbname }}"
         query: "SELECT mandatory FROM dbversion"
   rescue:
@@ -161,8 +207,8 @@
         name: "{{ zabbix_server_dbname }}"
         login_user: "{{ zabbix_server_dbuser }}"
         login_password: "{{ zabbix_server_dbpassword }}"
-        login_host: "{{ zabbix_server_dbhost }}"
-        login_port: "{{ zabbix_server_dbport }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_dbhost }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
         state: restore
         target: "{{ item }}"
       loop: "{{ zabbix_server_database_schemas }}"
@@ -177,8 +223,8 @@
       community.postgresql.postgresql_query:
         login_user: "{{ zabbix_server_dbuser }}"
         login_password: "{{ zabbix_server_dbpassword }}"
-        login_host: "{{ zabbix_server_dbhost }}"
-        login_port: "{{ zabbix_server_dbport }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_dbhost }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
         login_db: "{{ zabbix_server_dbname }}"
         query: "{{ _is_pre74 | ternary(legacy_qry, modern_qry) }}"
       register: _config_db_extension
@@ -192,8 +238,8 @@
       community.postgresql.postgresql_query:
         login_user: "{{ zabbix_server_dbuser }}"
         login_password: "{{ zabbix_server_dbpassword }}"
-        login_host: "{{ zabbix_server_dbhost }}"
-        login_port: "{{ zabbix_server_dbport }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_dbhost }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
         login_db: "{{ zabbix_server_dbname }}"
         query: "SELECT hypertable_name FROM timescaledb_information.hypertables WHERE hypertable_schema = '{{ zabbix_server_dbschema }}' AND hypertable_name = 'auditlog'"
       register: _hypertable_auditlog
@@ -205,8 +251,8 @@
       community.postgresql.postgresql_db:
         login_user: "{{ zabbix_server_dbuser }}"
         login_password: "{{ zabbix_server_dbpassword }}"
-        login_host: "{{ zabbix_server_dbhost }}"
-        login_port: "{{ zabbix_server_dbport }}"
+        login_host: "{{ _zabbix_server_pgsql_endpoint.host if zabbix_server_dbhosts is defined else zabbix_server_dbhost }}"
+        login_port: "{{ _zabbix_server_pgsql_endpoint.port if zabbix_server_dbhosts is defined else zabbix_server_dbport }}"
         db: "{{ zabbix_server_dbname }}"
         state: restore
         target: "{{ _zabbix_server_database_scripts_dir }}/{{ _is_pre70 | ternary(legacy_path, modern_path) }}"

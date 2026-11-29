@@ -15,13 +15,59 @@
     - database
     - dependencies
 
+- name: Discover writable PostgreSQL endpoint
+  when:
+    - zabbix_proxy_dbhosts is defined
+    - zabbix_proxy_database_creation | bool or zabbix_proxy_database_sqlload | bool
+  tags:
+    - database
+  vars:
+    _zabbix_proxy_pgsql_writers: >-
+      {{ _zabbix_proxy_pgsql_probes.results
+          | selectattr('query_result', 'defined')
+          | selectattr('query_result.0.transaction_read_only', 'equalto', 'off')
+          | list }}
+  block:
+    - name: Check PostgreSQL endpoints for a writable connection
+      vars:
+        _zabbix_proxy_pgsql_host: "{{ item.split(']')[0][1:] if item.startswith('[') else item.split(':')[0] }}"
+        _zabbix_proxy_pgsql_port: "{{ item.rsplit(':', 1)[1] if ']:' in item or (not item.startswith('[') and ':' in item) else zabbix_proxy_dbport }}"
+      community.postgresql.postgresql_query:
+        login_host: "{{ _zabbix_proxy_pgsql_host }}"
+        login_port: "{{ _zabbix_proxy_pgsql_port }}"
+        login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) if zabbix_proxy_database_creation | bool else zabbix_proxy_dbuser }}"
+        login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) if zabbix_proxy_database_creation | bool else zabbix_proxy_dbpassword }}"
+        login_db: "{{ 'postgres' if zabbix_proxy_database_creation | bool else zabbix_proxy_dbname }}"
+        query: SHOW transaction_read_only
+      loop: "{{ zabbix_proxy_dbhosts.split(',') | map('trim') | list }}"
+      register: _zabbix_proxy_pgsql_probes
+      changed_when: false
+      failed_when: false
+
+    - name: Check that a writable PostgreSQL endpoint is available
+      ansible.builtin.assert:
+        that:
+          - _zabbix_proxy_pgsql_writers | length > 0
+        fail_msg: No writable PostgreSQL endpoint found. Check endpoint availability and database credentials.
+
+    - name: Use the first writable PostgreSQL endpoint
+      vars:
+        _zabbix_proxy_pgsql_candidate: "{{ (_zabbix_proxy_pgsql_writers | first).item }}"
+      ansible.builtin.set_fact:
+        _zabbix_proxy_pgsql_endpoint:
+          host: "{{ _zabbix_proxy_pgsql_candidate.split(']')[0][1:] if _zabbix_proxy_pgsql_candidate.startswith('[') else _zabbix_proxy_pgsql_candidate.split(':')[0] }}"
+          port: "{{ _zabbix_proxy_pgsql_candidate.rsplit(':', 1)[1] if ']:' in _zabbix_proxy_pgsql_candidate or (not _zabbix_proxy_pgsql_candidate.startswith('[') and ':' in _zabbix_proxy_pgsql_candidate) else zabbix_proxy_dbport }}"
+
 - name: "PostgreSQL Database prep"
   when: zabbix_proxy_database_creation | bool
   become: "{{ zabbix_proxy_dbhost_run_install }}"
   become_user: postgres
   delegate_to: "{{ zabbix_proxy_dbhost_run_install | ternary(delegated_dbhost, inventory_hostname) }}"
   vars:
-    delegated_dbhost: "{{ (zabbix_proxy_dbhost == 'localhost') | ternary(inventory_hostname, zabbix_proxy_dbhost) }}"
+    delegated_dbhost: >-
+      {{ (inventory_hostname if _zabbix_proxy_pgsql_endpoint.host == 'localhost' else _zabbix_proxy_pgsql_endpoint.host)
+          if zabbix_proxy_dbhosts is defined else
+          ((zabbix_proxy_dbhost == 'localhost') | ternary(inventory_hostname, zabbix_proxy_dbhost)) }}
   tags:
     - database
   block:
@@ -29,9 +75,9 @@
       community.postgresql.postgresql_user:
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_proxy_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
-        login_unix_socket: "{{ zabbix_proxy_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_proxy_dbhosts is defined else zabbix_proxy_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_proxy_dbuser }}"
         password: "{{ ('md5' + (zabbix_proxy_dbpassword + zabbix_proxy_dbuser)|hash('md5')) if zabbix_proxy_dbpassword_hash_method == 'md5' else zabbix_proxy_dbpassword }}"
 
@@ -39,9 +85,9 @@
       community.postgresql.postgresql_db:
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_proxy_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
-        login_unix_socket: "{{ zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_proxy_dbname }}"
         owner: "{{ zabbix_proxy_dbuser }}"
 
@@ -50,9 +96,9 @@
       community.postgresql.postgresql_schema:
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_proxy_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
-        login_unix_socket: "{{ zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
         login_db: "{{ zabbix_proxy_dbname }}"
         name: "{{ zabbix_proxy_dbschema }}"
         owner: "{{ zabbix_proxy_dbuser }}"
@@ -61,9 +107,9 @@
       community.postgresql.postgresql_privs:
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_proxy_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
-        login_unix_socket: "{{ zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
         login_db: "{{ zabbix_proxy_dbname }}"
         type: schema
         objs: "{{ zabbix_proxy_dbschema }}"
@@ -76,9 +122,9 @@
       community.postgresql.postgresql_user:
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) }}"
-        login_host: "{{ zabbix_proxy_pgsql_login_host | default(omit) }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
-        login_unix_socket: "{{ zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_host | default(omit) }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
+        login_unix_socket: "{{ omit if zabbix_proxy_dbhosts is defined else zabbix_proxy_pgsql_login_unix_socket | default(omit) }}"
         name: "{{ zabbix_proxy_dbuser }}"
         configuration:
           search_path: "{{ zabbix_proxy_dbschema }}"
@@ -92,8 +138,8 @@
       community.postgresql.postgresql_query:
         login_user: "{{ zabbix_proxy_dbuser }}"
         login_password: "{{ zabbix_proxy_dbpassword }}"
-        login_host: "{{ zabbix_proxy_dbhost }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbhost }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
         login_db: "{{ zabbix_proxy_dbname }}"
         query: 'SELECT mandatory FROM dbversion'
 
@@ -103,7 +149,7 @@
         name: "{{ zabbix_proxy_dbname }}"
         login_user: "{{ zabbix_proxy_dbuser }}"
         login_password: "{{ zabbix_proxy_dbpassword }}"
-        login_host: "{{ zabbix_proxy_dbhost }}"
-        login_port: "{{ zabbix_proxy_dbport }}"
+        login_host: "{{ _zabbix_proxy_pgsql_endpoint.host if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbhost }}"
+        login_port: "{{ _zabbix_proxy_pgsql_endpoint.port if zabbix_proxy_dbhosts is defined else zabbix_proxy_dbport }}"
         state: restore
         target: "{{ zabbix_proxy_database_file_dir }}/postgresql/proxy.sql"

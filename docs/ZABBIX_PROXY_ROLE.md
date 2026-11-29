@@ -120,7 +120,7 @@ The following is an overview of all available configuration default for this rol
 * `zabbix_proxy_dbpassword`: Default: zabbix_proxy. The database user password which is used by the Zabbix Proxy. Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_dbpassword_hash_method`: Default: `md5`. Allow switching postgresql user password creation to `scram-sha-256`, when anything other than `md5` is used then ansible won't hash the password with `md5`.
 * `zabbix_proxy_dbhost`: Default: localhost. The hostname on which the database is running. Will be ignored when `sqlite3` is used as database.
-* `zabbix_proxy_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_proxy_dbhost` is used. Endpoints without a port use `zabbix_proxy_dbport`. This does not change database provisioning: keep `zabbix_proxy_dbhost` and `zabbix_proxy_dbport` pointing to a writable endpoint for database creation and schema loading; the role does not select a writable provisioning endpoint automatically.
+* `zabbix_proxy_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_proxy_dbhost` is used. Endpoints without a port use `zabbix_proxy_dbport`. When database management is enabled, the role probes these endpoints in order and uses the first writable endpoint for provisioning. See the multiple-endpoint setup below.
 * `zabbix_proxy_dbport`: The database port which is used by the Zabbix Proxy. Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_real_dbhost`: The hostname of the dbhost that is running behind a loadbalancer/VIP (loadbalancers doesn't accept ssh connections) Will be ignored when `sqlite3` is used as database.
 * `zabbix_proxy_dbname`: Default: zabbix_proxy. The database name which is used by the Zabbix Proxy.
@@ -263,6 +263,44 @@ Please generate a value for the `zabbix_proxy_dbpassword` property (Maybe use `a
 The `zabbix_proxy_privileged_host` can be set to the hostname/ip of the host running Zabbix Proxy for security related purposes. Also make sure that `zabbix_proxy_mysql_login_password` is set to the correct password for the user provided with `zabbix_proxy_mysql_login_host` to create a database and user in the `PgSQL` instance.
 
 3. Execute the role by running the Ansible playbook that calls this role. At the end of this run, the Zabbix Proxy with `PgSQL` on a different host will be running.zabbix_proxy_
+
+#### Multiple PostgreSQL endpoints
+
+From Zabbix 8.0, configure runtime failover and provisioning discovery with:
+
+```yaml
+zabbix_proxy_database: pgsql
+zabbix_proxy_dbhosts: "db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432"
+zabbix_proxy_dbhost_run_install: false
+zabbix_proxy_pgsql_login_user: postgres
+zabbix_proxy_pgsql_login_password: "{{ vault_postgresql_admin_password }}"
+```
+
+On each run that manages the database, the role probes endpoints from the Zabbix
+host, then selects the first accessible endpoint in list order where
+`transaction_read_only` is `off`.
+That host and port are used for database creation and schema loading. Discovery fails clearly if no writable endpoint is accessible.
+When no database operations are enabled, no discovery is performed.
+
+With `zabbix_proxy_database_creation: true`, discovery connects to the `postgres`
+maintenance database using `zabbix_proxy_pgsql_login_user` (default `postgres`) and
+optional `zabbix_proxy_pgsql_login_password`. These credentials must work over TCP
+from the Zabbix host before the application database or user exists. With creation
+disabled, it uses `zabbix_proxy_dbuser`, `zabbix_proxy_dbpassword` and `zabbix_proxy_dbname`.
+Discovery uses the same PostgreSQL module connection defaults as the existing
+provisioning tasks.
+
+The existing `zabbix_proxy_dbhost_run_install` behavior is preserved: when true,
+database creation is delegated over SSH to the selected writer (with `localhost`
+resolved to the inventory host); when false, it executes from the Zabbix host.
+The delegated host must have the PostgreSQL dependencies required by the existing
+database creation tasks. SQL connections use the discovered endpoint;
+`zabbix_proxy_pgsql_login_host` and Unix socket overrides do not override discovery.
+
+Discovery is repeated each time the role runs. If failover happens during database
+operations, the operation can fail; the role does not automatically retry schema
+imports against another endpoint. When `zabbix_proxy_dbhosts` is omitted, the existing
+single-host connection and delegation behavior is preserved.
 
 ### SQLite3
 
