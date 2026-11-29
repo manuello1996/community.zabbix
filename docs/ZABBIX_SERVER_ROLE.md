@@ -136,7 +136,7 @@ The following is an overview of all available configuration default for this rol
 * `zabbix_server_dbpassword`: The database user password which is used by the Zabbix Server.
 * `zabbix_server_dbpassword_hash_method`: Default: `md5`. Allow switching postgresql user password creation to `scram-sha-256`, when anything other than `md5` is used then ansible won't hash the password with `md5`.
 * `zabbix_server_dbhost`: The hostname on which the database is running.
-* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. When database management is enabled, the role probes these endpoints in order and uses the first writable endpoint for provisioning. See the multiple-endpoint setup below.
+* `zabbix_server_dbhosts`: Optional list of dictionaries, undefined by default, for PostgreSQL on Zabbix 8.0 or newer. Each entry requires a non-empty `host` string and accepts an optional integer `port` (1-65535), defaulting to `zabbix_server_dbport`. Supply IPv6 hosts without brackets, for example `host: "::1"`; the template adds brackets when rendering the comma-separated runtime configuration. When omitted, `zabbix_server_dbhost` is used. When database management is enabled, the role selects the first writable endpoint for provisioning. See the multiple-endpoint setup below.
 * `zabbix_server_dbport`: The database port which is used by the Zabbix Server.
 * `zabbix_server_dbname`: The database name which is used by the Zabbix Server.
 * `zabbix_server_real_dbhost`: The hostname of the dbhost that is running behind a loadbalancer/VIP (loadbalancers doesn't accept ssh connections)
@@ -294,42 +294,46 @@ The `zabbix_server_privileged_host` can be set to the hostname/ip of the host ru
 
 #### Multiple PostgreSQL endpoints
 
-From Zabbix 8.0, configure runtime failover and provisioning discovery with:
+From Zabbix 8.0, configure runtime failover and provisioning with:
 
 ```yaml
 zabbix_server_database: pgsql
-zabbix_server_dbhosts: "db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432"
-zabbix_server_dbhost_run_install: false
-zabbix_server_pgsql_login_user: postgres
-zabbix_server_pgsql_login_password: "{{ vault_postgresql_admin_password }}"
+zabbix_server_dbport: 5432
+zabbix_server_dbhosts:
+  - host: db-primary.example.com
+    port: 5432
+  - host: db-secondary.example.com
+    port: 1234
+  - host: "::1"
 ```
 
-On each run that manages the database, the role probes endpoints from the Zabbix
-host, then selects the first accessible endpoint in list order where
-`transaction_read_only` is `off`.
-That host and port are used for database creation and schema loading, including
-TimescaleDB configuration. Discovery fails clearly if no writable endpoint is accessible.
-When no database operations are enabled, no discovery is performed.
+The list is rendered in the configured order. Entries without a `port` use
+`zabbix_server_dbport`; IPv6 addresses are supplied without brackets and rendered
+with brackets in the runtime configuration.
 
-With `zabbix_server_database_creation: true`, discovery connects to the `postgres`
-maintenance database using `zabbix_server_pgsql_login_user` (default `postgres`) and
-optional `zabbix_server_pgsql_login_password`. These credentials must work over TCP
-from the Zabbix host before the application database or user exists. With creation
-disabled, it uses `zabbix_server_dbuser`, `zabbix_server_dbpassword` and `zabbix_server_dbname`.
-Discovery uses the same PostgreSQL module connection defaults as the existing
-provisioning tasks.
+Before database management tasks, the role probes the endpoints and selects the
+first one in list order where `transaction_read_only` is `off`. Database creation,
+schema loading and TimescaleDB configuration use this selected host and port, so a rerun can
+follow a changed writer without updating `zabbix_server_dbhost`.
 
-The existing `zabbix_server_dbhost_run_install` behavior is preserved: when true,
-database creation is delegated over SSH to the selected writer (with `localhost`
-resolved to the inventory host); when false, it executes from the Zabbix host.
-The delegated host must have the PostgreSQL dependencies required by the existing
-database creation tasks. SQL connections use the discovered endpoint;
-`zabbix_server_pgsql_login_host` and Unix socket overrides do not override discovery.
+When database creation is enabled, discovery connects from the Zabbix host to the
+`postgres` maintenance database using the existing `zabbix_server_pgsql_login_user`
+and `zabbix_server_pgsql_login_password` settings, or the PostgreSQL module defaults.
+These administrative credentials must work over TCP before the application database
+and user exist. When creation is disabled, discovery uses `zabbix_server_dbuser`,
+`zabbix_server_dbpassword` and `zabbix_server_dbname`.
 
-Discovery is repeated each time the role runs. If failover happens during database
-operations, the operation can fail; the role does not automatically retry schema
-imports against another endpoint. When `zabbix_server_dbhosts` is omitted, the existing
-single-host connection and delegation behavior is preserved.
+With `zabbix_server_dbhosts` defined, the selected writer takes precedence over
+`zabbix_server_dbhost`, `zabbix_server_pgsql_login_host` and Unix socket overrides for
+SQL operations. The existing `zabbix_server_dbhost_run_install` switch controls
+whether database creation is delegated over SSH to the selected writer or executed
+from the Zabbix host. The delegated host needs the existing PostgreSQL dependencies.
+When `zabbix_server_dbhosts` is omitted, all original connection and delegation behavior
+is preserved.
+
+If no writer is accessible, provisioning fails before database mutations. Discovery
+runs once per role invocation; a failover during provisioning can still cause the
+operation to fail. No discovery is performed when database management is disabled.
 
 ## Configuration Variables
 

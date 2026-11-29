@@ -208,12 +208,23 @@ Selinux changes will be installed based on the status of selinux running on the 
 * `zabbix_server_hostname`: The hostname on which the zabbix-server is running. Default set to: {{ inventory_hostname }}
 * `zabbix_server_listenport`: On which port the Zabbix Server is available. Default: 10051
 * `zabbix_server_dbhost`: The hostname on which the database is running.
-* `zabbix_server_dbhosts`: Optional string, undefined by default. Overrides the runtime database host configuration with comma-separated PostgreSQL endpoints on Zabbix 8.0 or newer, for example `db-primary.example.com:5432,db-secondary.example.com:5432,[::1]:5432`. When omitted, `zabbix_server_dbhost` is used. Endpoints without a port use `zabbix_server_dbport`. Shared with the server role so both use the same runtime endpoints. The web role does not provision the database; the server role discovers a writable endpoint from this list when provisioning is enabled.
+* `zabbix_server_dbhosts`: Optional list of dictionaries, undefined by default, for PostgreSQL on Zabbix 8.0 or newer. Each entry requires a non-empty `host` string and accepts an optional integer `port` (1-65535), defaulting to `zabbix_server_dbport`. Supply IPv6 hosts without brackets, for example `host: "::1"`; the template adds brackets when rendering the comma-separated runtime configuration. When omitted, `zabbix_server_dbhost` is used. Shared with the server role so both use the same runtime endpoints. The web role does not provision the database; the server role selects a writable endpoint from this list when database management is enabled.
 * `zabbix_server_dbname`: The database name which is used by the Zabbix Server.
 * `zabbix_server_dbuser`: The database username which is used by the Zabbix Server.
 * `zabbix_server_dbpassword`: The database user password which is used by the Zabbix Server.
 * `zabbix_server_dbport`: The database port which is used by the Zabbix Server.
 * `zabbix_server_dbencryption`: Use encryption with the database connection
+
+Example PostgreSQL endpoints (shared with the server role):
+
+```yaml
+zabbix_server_database: pgsql
+zabbix_server_dbhosts:
+  - host: db-primary.example.com
+    port: 5432
+  - host: db-secondary.example.com
+    port: 1234
+```
 
 The following properties are related when using Elasticsearch for history storage:
 
@@ -236,6 +247,7 @@ Supported as of Zabbix 7.4.
 
 https://www.zabbix.com/documentation/7.4/en/manual/introduction/whatsnew#tls-encryption-between-frontend-and-server
 https://www.zabbix.com/documentation/7.4/en/manual/appendix/install/frontend_encrypt
+
 
 ## proxy
 

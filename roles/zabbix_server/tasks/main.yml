@@ -20,11 +20,27 @@
     that:
       - zabbix_server_database == 'pgsql'
       - zabbix_server_version is version('8.0', '>=')
-      - zabbix_server_dbhosts is string
+      - zabbix_server_dbhosts | type_debug == 'list'
       - zabbix_server_dbhosts | length > 0
     fail_msg: >-
       zabbix_server_dbhosts requires PostgreSQL and Zabbix 8.0 or newer,
-      and must be a non-empty comma-separated string of database endpoints.
+      and must be a non-empty list of dictionaries with host and optional port keys.
+  tags:
+    - always
+
+- name: Validate PostgreSQL runtime database endpoint entries
+  when: zabbix_server_dbhosts is defined
+  ansible.builtin.assert:
+    that:
+      - item is mapping
+      - item.host is defined
+      - item.host is string
+      - item.host is match('^[^\s,\[\]]+$')
+      - >-
+        item.port is not defined or
+        (item.port is integer and item.port >= 1 and item.port <= 65535)
+    fail_msg: Each database endpoint requires a host without whitespace, commas or IPv6 brackets, and an optional integer port between 1 and 65535.
+  loop: "{{ zabbix_server_dbhosts | default([]) }}"
   tags:
     - always
 

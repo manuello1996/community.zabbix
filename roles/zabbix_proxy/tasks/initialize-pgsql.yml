@@ -29,17 +29,14 @@
           | list }}
   block:
     - name: Check PostgreSQL endpoints for a writable connection
-      vars:
-        _zabbix_proxy_pgsql_host: "{{ item.split(']')[0][1:] if item.startswith('[') else item.split(':')[0] }}"
-        _zabbix_proxy_pgsql_port: "{{ item.rsplit(':', 1)[1] if ']:' in item or (not item.startswith('[') and ':' in item) else zabbix_proxy_dbport }}"
       community.postgresql.postgresql_query:
-        login_host: "{{ _zabbix_proxy_pgsql_host }}"
-        login_port: "{{ _zabbix_proxy_pgsql_port }}"
+        login_host: "{{ item.host }}"
+        login_port: "{{ item.port | default(zabbix_proxy_dbport) }}"
         login_user: "{{ zabbix_proxy_pgsql_login_user | default(omit) if zabbix_proxy_database_creation | bool else zabbix_proxy_dbuser }}"
         login_password: "{{ zabbix_proxy_pgsql_login_password | default(omit) if zabbix_proxy_database_creation | bool else zabbix_proxy_dbpassword }}"
         login_db: "{{ 'postgres' if zabbix_proxy_database_creation | bool else zabbix_proxy_dbname }}"
         query: SHOW transaction_read_only
-      loop: "{{ zabbix_proxy_dbhosts.split(',') | map('trim') | list }}"
+      loop: "{{ zabbix_proxy_dbhosts }}"
       register: _zabbix_proxy_pgsql_probes
       changed_when: false
       failed_when: false
@@ -51,12 +48,10 @@
         fail_msg: No writable PostgreSQL endpoint found. Check endpoint availability and database credentials.
 
     - name: Use the first writable PostgreSQL endpoint
-      vars:
-        _zabbix_proxy_pgsql_candidate: "{{ (_zabbix_proxy_pgsql_writers | first).item }}"
       ansible.builtin.set_fact:
         _zabbix_proxy_pgsql_endpoint:
-          host: "{{ _zabbix_proxy_pgsql_candidate.split(']')[0][1:] if _zabbix_proxy_pgsql_candidate.startswith('[') else _zabbix_proxy_pgsql_candidate.split(':')[0] }}"
-          port: "{{ _zabbix_proxy_pgsql_candidate.rsplit(':', 1)[1] if ']:' in _zabbix_proxy_pgsql_candidate or (not _zabbix_proxy_pgsql_candidate.startswith('[') and ':' in _zabbix_proxy_pgsql_candidate) else zabbix_proxy_dbport }}"
+          host: "{{ (_zabbix_proxy_pgsql_writers | first).item.host }}"
+          port: "{{ (_zabbix_proxy_pgsql_writers | first).item.port | default(zabbix_proxy_dbport) }}"
 
 - name: "PostgreSQL Database prep"
   when: zabbix_proxy_database_creation | bool

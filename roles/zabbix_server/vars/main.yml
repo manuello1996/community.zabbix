@@ -1,4 +1,9 @@
 ---
+_zabbix_server_dbhosts_config: >-
+  {%- for endpoint in zabbix_server_dbhosts -%}
+  {{ '[' ~ endpoint.host ~ ']' if ':' in endpoint.host else endpoint.host }}:{{ endpoint.port | default(zabbix_server_dbport) }}{{ ',' if not loop.last else '' }}
+  {%- endfor -%}
+
 _zabbix_server_database_default_port:
   mysql: 3306
   pgsql: 5432
