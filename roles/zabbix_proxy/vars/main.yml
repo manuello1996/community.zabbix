@@ -3,6 +3,23 @@ _zabbix_proxy_database_default_port:
   mysql: 3306
   pgsql: 5432
 
+# Hosts the PostgreSQL tasks connect to. The tasks using administrative
+# credentials override this, see initialize-pgsql.yml.
+_zabbix_proxy_pgsql_hosts: "{{ zabbix_proxy_dbhost | default('', true) }}"
+# Set for "host:port" or a comma-separated list, empty for a plain host or socket.
+# libpq tries the hosts in order and keeps the first read-write connection.
+_zabbix_proxy_pgsql_connect_params: >-
+  {{ {
+       'host': _zabbix_proxy_pgsql_hosts | regex_replace(':\d+\s*(?=,|$)|[\[\]\s]', ''),
+       'port': (_zabbix_proxy_pgsql_hosts | replace(' ', '')).split(',') | map('regex_replace', '^(.*\]|[^:]*):?', '')
+                 | map('default', zabbix_proxy_dbport, true) | join(','),
+       'target_session_attrs': 'read-write'
+     } if _zabbix_proxy_pgsql_hosts is search(',|^[^:]+:\d+$|^\[') else {} }}
+# postgresql_db does not pass target_session_attrs on to psql when restoring
+_zabbix_proxy_pgsql_restore_opts: >-
+  {{ (_zabbix_proxy_pgsql_connect_params | length > 0) | ternary(
+       '--dbname=' ~ (("dbname='" ~ zabbix_proxy_dbname ~ "' target_session_attrs=read-write") | quote), '') }}
+
 _zabbix_proxy_database_file_dir_post72: /usr/share/zabbix/sql-scripts
 _zabbix_proxy_database_file_dir_pre72: /usr/share/zabbix-sql-scripts
 
